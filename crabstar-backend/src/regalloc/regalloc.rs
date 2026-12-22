@@ -7,6 +7,7 @@ pub trait RegSet {
   type Reg: Copy + Eq + fmt::Display + fmt::Debug + std::hash::Hash + 'static;
   fn caller_saved() -> &'static [Self::Reg];
   fn callee_saved() -> &'static [Self::Reg];
+  fn scratch_regs() -> &'static [Self::Reg];
   fn return_reg() -> Self::Reg;
   fn constraints(instr: &Instr) -> InstrConstraints<Self::Reg>;
 }
@@ -18,9 +19,15 @@ pub struct AllocState<R: RegSet> {
 
 impl<R: RegSet> AllocState<R> {
   pub fn new() -> Self {
+    let scratch = R::scratch_regs();
     Self {
       assignments: HashMap::new(),
-      free: R::caller_saved().iter().rev().cloned().collect(),
+      free: R::caller_saved()
+        .iter()
+        .rev()
+        .filter(|r| !scratch.contains(r))
+        .cloned()
+        .collect(),
     }
   }
 
