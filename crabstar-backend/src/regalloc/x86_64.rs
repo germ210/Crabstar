@@ -69,8 +69,6 @@ const SYSV_CALLER_SAVED: &[PhysReg] = &[
   PhysReg::Rdi,
   PhysReg::R8,
   PhysReg::R9,
-  PhysReg::R10,
-  PhysReg::R11,
 ];
 
 const SYSV_CALLEE_SAVED: &[PhysReg] = &[
@@ -88,8 +86,6 @@ const WIN64_CALLER_SAVED: &[PhysReg] = &[
   PhysReg::Rdx,
   PhysReg::R8,
   PhysReg::R9,
-  PhysReg::R10,
-  PhysReg::R11,
 ];
 
 const WIN64_CALLEE_SAVED: &[PhysReg] = &[
