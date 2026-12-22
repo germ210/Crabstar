@@ -23,70 +23,75 @@ fn resolve(op: &Operand, buf: &mut Vec<u8>, scratch: PhysReg, state: &AllocState
 impl Codegen for SysV {
   fn emit_instr(buf: &mut Vec<u8>, def: Val, instr: &Instr, state: &AllocState<Self>) {
     let dst = state.reg_of(def);
-    let s = PhysReg::R11;
+    let s0 = SysV::scratch_regs()[0];
+    let s1 = SysV::scratch_regs()[1];
     match instr {
       Instr::IConst(_, i) => emit_const(buf, dst, *i),
       Instr::IAdd(_, a, b) => {
-        let (r0, r1) = (resolve(a, buf, s, state), resolve(b, buf, s, state));
+        let (r0, r1) = (resolve(a, buf, s0, state), resolve(b, buf, s1, state));
         emit_add(buf, r0, r1, dst);
       }
       Instr::ISub(_, a, b) => {
-        let (r0, r1) = (resolve(a, buf, s, state), resolve(b, buf, s, state));
+        let (r0, r1) = (resolve(a, buf, s0, state), resolve(b, buf, s1, state));
         emit_sub(buf, r0, r1, dst);
       }
       Instr::IMul(_, a, b) => {
-        let (r0, r1) = (resolve(a, buf, s, state), resolve(b, buf, s, state));
+        let (r0, r1) = (resolve(a, buf, s0, state), resolve(b, buf, s1, state));
         emit_imul(buf, r0, r1, dst);
       }
       Instr::IDiv(_, _, b) => {
-        let r1 = resolve(b, buf, s, state);
+        let r1 = resolve(b, buf, s1, state);
         if r1 == PhysReg::Rdx {
-          emit_mov(buf, PhysReg::Rdx, s);
-          emit_idiv(buf, s);
+          emit_mov(buf, PhysReg::Rdx, s1);
+          emit_idiv(buf, s1);
         } else {
           emit_idiv(buf, r1);
         }
       }
       Instr::IEq(_, a, b) => {
-        let (r0, r1) = (resolve(a, buf, s, state), resolve(b, buf, s, state));
+        let (r0, r1) = (resolve(a, buf, s0, state), resolve(b, buf, s1, state));
         emit_cmp(buf, r0, r1);
         emit_sete(buf, dst);
       }
       Instr::INe(_, a, b) => {
-        let (r0, r1) = (resolve(a, buf, s, state), resolve(b, buf, s, state));
+        let (r0, r1) = (resolve(a, buf, s0, state), resolve(b, buf, s1, state));
         emit_cmp(buf, r0, r1);
         emit_setne(buf, dst);
       }
       Instr::ILt(_, a, b) => {
-        let (r0, r1) = (resolve(a, buf, s, state), resolve(b, buf, s, state));
+        let (r0, r1) = (resolve(a, buf, s0, state), resolve(b, buf, s1, state));
         emit_cmp(buf, r0, r1);
         emit_setl(buf, dst);
       }
       Instr::ILe(_, a, b) => {
-        let (r0, r1) = (resolve(a, buf, s, state), resolve(b, buf, s, state));
+        let (r0, r1) = (resolve(a, buf, s0, state), resolve(b, buf, s1, state));
         emit_cmp(buf, r0, r1);
         emit_setle(buf, dst);
       }
       Instr::IGt(_, a, b) => {
-        let (r0, r1) = (resolve(a, buf, s, state), resolve(b, buf, s, state));
+        let (r0, r1) = (resolve(a, buf, s0, state), resolve(b, buf, s1, state));
         emit_cmp(buf, r0, r1);
         emit_setg(buf, dst);
       }
       Instr::IGe(_, a, b) => {
-        let (r0, r1) = (resolve(a, buf, s, state), resolve(b, buf, s, state));
+        let (r0, r1) = (resolve(a, buf, s0, state), resolve(b, buf, s1, state));
         emit_cmp(buf, r0, r1);
         emit_setge(buf, dst);
       }
       Instr::INot(_, a) => {
-        let r0 = resolve(a, buf, s, state);
+        let r0 = resolve(a, buf, s0, state);
         emit_not(buf, r0, dst);
       }
       Instr::INeg(_, a) => {
-        let r0 = resolve(a, buf, s, state);
+        let r0 = resolve(a, buf, s0, state);
         emit_neg(buf, r0, dst);
       }
       _ => unimplemented!("instruction not implemented"),
     }
+  }
+
+  fn emit_const(buf: &mut Vec<u8>, dst: PhysReg, imm: i64) {
+    emit_const(buf, dst, imm);
   }
 
   fn emit_ret(buf: &mut Vec<u8>, _: PhysReg) {
@@ -115,10 +120,10 @@ impl Codegen for SysV {
       } => {
         let cond_reg = match cond {
           Operand::Val(v) => state.reg_of(*v),
+          Operand::I64(i) => resolve(&Operand::I64(*i), buf, SysV::scratch_regs()[0], state),
           _ => unimplemented!(),
         };
-        let scratch = PhysReg::R11;
-        let zero_reg = resolve(&Operand::I64(0), buf, scratch, state);
+        let zero_reg = resolve(&Operand::I64(0), buf, SysV::scratch_regs()[1], state);
         emit_cmp(buf, cond_reg, zero_reg);
         emit_jne_rel32(buf, 0);
         jump_relocs.push((buf.len() - 4, then_jump.target));
@@ -126,12 +131,18 @@ impl Codegen for SysV {
         jump_relocs.push((buf.len() - 4, else_jump.target));
       }
       Terminator::Return(val) => {
-        if let Some(Operand::Val(v)) = val {
-          let r = state.reg_of(*v);
-          let ret = SysV::return_reg();
-          if r != ret {
-            emit_mov(buf, r, ret);
+        match val {
+          Some(Operand::Val(v)) => {
+            let r = state.reg_of(*v);
+            let ret = SysV::return_reg();
+            if r != ret {
+              emit_mov(buf, r, ret);
+            }
           }
+          Some(Operand::I64(imm)) => {
+            emit_const(buf, SysV::return_reg(), *imm);
+          }
+          _ => {}
         }
         emit_ret(buf);
       }
