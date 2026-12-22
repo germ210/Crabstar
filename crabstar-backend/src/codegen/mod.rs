@@ -17,6 +17,7 @@ pub trait Codegen: RegSet + CallingConvention<PhysReg = <Self as RegSet>::Reg> {
   fn emit_instr(buf: &mut Vec<u8>, def: Val, instr: &Instr, state: &AllocState<Self>)
   where
     Self: Sized;
+  fn emit_const(buf: &mut Vec<u8>, dst: Self::Reg, imm: i64);
   fn emit_ret(buf: &mut Vec<u8>, reg: Self::Reg);
   fn emit_mov(buf: &mut Vec<u8>, dst: Self::Reg, src: Self::Reg);
   fn emit_terminator(
@@ -87,9 +88,6 @@ pub fn generate_code<C: Codegen>(cfg: &Cfg, cif: &FfiCif<C>, fn_name: &str) -> V
         })
         .collect();
 
-      let mut live_for_clobber = term_vals.clone();
-      live_for_clobber.extend(operand_vals.iter());
-
       let mut live_for_alloc = term_vals.clone();
       live_for_alloc.extend(operand_vals.iter());
 
@@ -109,6 +107,7 @@ pub fn generate_code<C: Codegen>(cfg: &Cfg, cif: &FfiCif<C>, fn_name: &str) -> V
           }
         }
       }
+
       for clobber in &constraints.clobbers {
         let clobbered_val = state
           .assignments
@@ -140,18 +139,24 @@ pub fn generate_code<C: Codegen>(cfg: &Cfg, cif: &FfiCif<C>, fn_name: &str) -> V
             reg
           }
         }
-        RegConstraint::SameAsOperand(i) => {
-          let reg = match operands.get(*i) {
-            Some(Operand::Val(v)) => state.reg_of(*v),
-            _ => state.alloc_any(*def),
-          };
-          state.assignments.insert(*def, reg);
-          reg
-        }
+        RegConstraint::SameAsOperand(i) => match operands.get(*i) {
+          Some(Operand::Val(v)) => {
+            let src_reg = state.reg_of(*v);
+            if term_vals.contains(v) {
+              let fresh = state.alloc_any(*def);
+              C::emit_mov(&mut buf, fresh, src_reg);
+              fresh
+            } else {
+              state.assignments.insert(*def, src_reg);
+              src_reg
+            }
+          }
+          _ => state.alloc_any(*def),
+        },
         RegConstraint::Any => {
           let is_ret = matches!(
-              &block.terminator,
-              Terminator::Return(Some(Operand::Val(v))) if v == def
+            &block.terminator,
+            Terminator::Return(Some(Operand::Val(v))) if v == def
           );
           if is_ret {
             let (reg, evict) = state.alloc_fixed(*def, C::return_reg(), &term_vals);
@@ -180,47 +185,50 @@ pub fn generate_code<C: Codegen>(cfg: &Cfg, cif: &FfiCif<C>, fn_name: &str) -> V
       }
     }
 
+    let mut resolve_jump_args = |target: u32, args: &[Operand]| {
+      if let Some(expected_regs) = block_param_regs.get(&target) {
+        for (op, expected) in args.iter().zip(expected_regs.iter()) {
+          match op {
+            Operand::Val(v) => {
+              let cur = state.reg_of(*v);
+              if cur != *expected {
+                C::emit_mov(&mut buf, *expected, cur);
+              }
+            }
+            Operand::I64(imm) => {
+              C::emit_const(&mut buf, *expected, *imm);
+            }
+            _ => {}
+          }
+        }
+      } else {
+        let mut regs = Vec::with_capacity(args.len());
+        for op in args {
+          match op {
+            Operand::Val(v) => regs.push(state.reg_of(*v)),
+            Operand::I64(imm) => {
+              let r = state.free.pop().expect("spill needed for jump arg");
+              C::emit_const(&mut buf, r, *imm);
+              regs.push(r);
+            }
+            _ => regs.push(C::scratch_regs()[0]),
+          }
+        }
+        block_param_regs.insert(target, regs);
+      }
+    };
+
     match &block.terminator {
       Terminator::Jump(j) => {
-        let next_regs = j
-          .args
-          .iter()
-          .map(|op| match op {
-            Operand::Val(v) => state.reg_of(*v),
-            _ => C::caller_saved()[0],
-          })
-          .collect();
-        if !block_param_regs.contains_key(&j.target) {
-          block_param_regs.insert(j.target, next_regs);
-        }
+        resolve_jump_args(j.target, &j.args);
       }
       Terminator::CondJump {
         then_jump,
         else_jump,
         ..
       } => {
-        if !block_param_regs.contains_key(&then_jump.target) {
-          let regs = then_jump
-            .args
-            .iter()
-            .map(|op| match op {
-              Operand::Val(v) => state.reg_of(*v),
-              _ => C::caller_saved()[0],
-            })
-            .collect();
-          block_param_regs.insert(then_jump.target, regs);
-        }
-        if !block_param_regs.contains_key(&else_jump.target) {
-          let regs = else_jump
-            .args
-            .iter()
-            .map(|op| match op {
-              Operand::Val(v) => state.reg_of(*v),
-              _ => C::caller_saved()[0],
-            })
-            .collect();
-          block_param_regs.insert(else_jump.target, regs);
-        }
+        resolve_jump_args(then_jump.target, &then_jump.args);
+        resolve_jump_args(else_jump.target, &else_jump.args);
       }
       Terminator::Return(_) => {}
     }
