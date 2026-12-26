@@ -40,13 +40,18 @@ impl Parser {
   }
 
   fn current_span(&self) -> Span {
-    if self.pos < self.tokens.len() {
-      self.tokens[self.pos].span.clone()
+    let mut i = self.pos;
+    while i < self.tokens.len() && Self::is_trivia(self.tokens[i].kind) {
+        i += 1;
+    }
+    if i < self.tokens.len() {
+        self.tokens[i].span.clone()
     } else {
-      let end = self.tokens.last().map_or(0, |t| t.span.end);
-      end..end
+        let end = self.tokens.last().map_or(0, |t| t.span.end);
+        end..end
     }
   }
+
 
   fn open(&mut self) -> MarkOpened {
     let mark = MarkOpened {
@@ -115,6 +120,11 @@ impl Parser {
           builder.token(token.kind.into(), &token.text);
         }
       }
+    }
+
+    for token in tokens {
+      debug_assert!(Self::is_trivia(token.kind));
+      builder.token(token.kind.into(), &token.text);
     }
 
     builder.finish()
