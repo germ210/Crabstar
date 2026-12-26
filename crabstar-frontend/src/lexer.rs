@@ -118,6 +118,7 @@ impl<'src> Lexer<'src> {
             "not" => SyntaxKind::KwNot,
             "and" => SyntaxKind::KwAnd,
             "or" => SyntaxKind::KwOr,
+            "abstract" => SyntaxKind::KwAbstract,
             _ => SyntaxKind::Symbol,
           }
         }
