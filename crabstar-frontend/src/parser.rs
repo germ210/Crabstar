@@ -749,6 +749,13 @@ fn parse_import(parser: &mut Parser) {
     parser.expect(SyntaxKind::RBrace);
     parser.close(with_m, SyntaxKind::WithClause);
   }
+  if (parser.at(SyntaxKind::Colon) {
+    let module_m = parser.open();
+    parser.advance();
+    parser.expect(SyntaxKind::Symbol);
+    parser.close(module_m, SyntaxKind::Alias);
+
+  }
   parser.close(m, SyntaxKind::Import);
 }
 
