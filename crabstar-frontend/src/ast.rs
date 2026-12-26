@@ -90,6 +90,9 @@ impl Import {
     child_node(&self.0)
   }
 }
+pub fn alias(&self) -> Option<Alias> {
+  child_node(&self.0)
+}
 
 ast_node!(WithClause, WithClause);
 
