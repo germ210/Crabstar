@@ -78,6 +78,7 @@ pub enum SyntaxKind {
   KwType,
   KwStruct,
   KwEnum,
+  KwAbstract,
   BinaryExpr,
   PrefixExpr,
   ParenExpr,
